@@ -1,0 +1,17 @@
+# Main experiments: free Kaggle 2x T4 (two GPU queues), 3 seeds, ~5M-parameter models.
+name: main
+data: {world_size: 32, density: 0.08, episode_len: 256, n_train: 2000, n_val: 64}
+eval: {gaps: [8, 16, 32, 64, 128, 256, 512], n_episodes: 128, densities: [0.04, 0.08, 0.16], density_gap: 64, gif_gap: 128, batch: 32}
+tokenizer: {channels: 8, width: 64, steps: 3000, batch: 128, lr: 1.0e-3, probe_steps: 1000}
+model: {d_model: 256, n_layers: 6, n_heads: 4, local_window: 16, mem_tokens: 8, topk: 8}
+world: {steps: 6000, batch: 32, lr: 6.0e-4, warmup: 200}
+policy: {steps: 3000, batch: 32, lr: 6.0e-4, warmup: 200}
+darkroom: {size: 9, horizon: 20, n_episodes: 16, hist_per_goal: 32, n_test_goals: 16, eval_repeats: 8}
+cost: {lengths: [64, 128, 256, 512, 1024, 2048], batch: 4, iters: 5}
+variants: [attn1, attn16, attn64, attn256, memtok, retrieval, ssm, hybrid]
+seeds: [0, 1, 2]
+ablations:
+  - {name: size-s, group: size, x: 128, variants: [attn256, memtok, retrieval, ssm, hybrid], overrides: {model.d_model: 128, model.n_layers: 4}}
+  - {name: size-l, group: size, x: 384, variants: [attn256, memtok, retrieval, ssm, hybrid], overrides: {model.d_model: 384, model.n_layers: 8, model.n_heads: 6}}
+  - {name: data-500, group: data, x: 500, variants: [attn256, memtok, retrieval, ssm, hybrid], overrides: {world.n_train_episodes: 500}}
+  - {name: data-1000, group: data, x: 1000, variants: [attn256, memtok, retrieval, ssm, hybrid], overrides: {world.n_train_episodes: 1000}}

@@ -1,0 +1,12 @@
+# Smoke-test preset (seconds on CPU). Used by tests/test_pipeline.py.
+name: tiny
+data: {world_size: 16, episode_len: 32, n_train: 24, n_val: 4}
+eval: {gaps: [4, 8, 40], n_episodes: 4, densities: [0.08], density_gap: 8, gif_gap: 8, batch: 8}
+tokenizer: {channels: 4, width: 16, steps: 5, batch: 8, probe_steps: 5}
+model: {d_model: 32, n_layers: 2, n_heads: 2, local_window: 8, mem_tokens: 2, topk: 2}
+world: {steps: 3, batch: 2, warmup: 1, log_every: 1}
+policy: {steps: 3, batch: 2, warmup: 1, log_every: 1}
+darkroom: {size: 5, horizon: 6, n_episodes: 3, hist_per_goal: 1, n_test_goals: 4, eval_repeats: 1}
+cost: {lengths: [16, 32], batch: 1, iters: 1}
+variants: [attn1, attn8, memtok, retrieval, ssm, hybrid]
+seeds: [0]

@@ -19,7 +19,8 @@ class DataCfg:
     episode_len: int = 256  # transitions per training episode (frames = episode_len + 1)
     n_train: int = 2000
     n_val: int = 64
-    p_scripted: float = 0.6
+    p_scripted: float = 0.6  # single revisit of a target object
+    p_chained: float = 0.0  # back-to-back revisits (dense memory signal); the rest are random walks
     burn_in: int = 4
 
 
@@ -52,6 +53,7 @@ class ModelCfg:
     mem_tokens: int = 8
     topk: int = 8
     ssm_expand: float = 4 / 3
+    head_width: int = 64  # width of the world model's local conv head
 
 
 @dataclass
@@ -61,7 +63,8 @@ class TrainCfg:
     lr: float = 6e-4
     warmup: int = 200
     weight_decay: float = 0.05
-    revealed_weight: float = 4.0
+    revealed_weight: float = 4.0  # loss weight of cells revealed by the last move
+    object_weight: float = 1.0  # extra factor for revealed cells that contain an object
     n_train_episodes: int | None = None  # data-size ablation: use only the first n episodes
     log_every: int = 50
 

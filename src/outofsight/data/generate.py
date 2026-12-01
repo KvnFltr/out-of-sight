@@ -25,9 +25,12 @@ def world_split(cfg: ExperimentCfg, split: str, n: int) -> list[Episode]:
     episodes = []
     for i in range(n):
         rng = np.random.default_rng([SPLITS[split], i])
-        if rng.random() < d.p_scripted:
+        r = rng.random()
+        if r < d.p_scripted:
             gap = int(round(np.exp(rng.uniform(np.log(2), np.log(max_gap)))))
             episodes.append(make_episode(rng, d.world_size, d.density, n_frames, gap, d.burn_in))
+        elif r < d.p_scripted + d.p_chained:
+            episodes.append(make_episode(rng, d.world_size, d.density, n_frames, chained=True))
         else:
             episodes.append(make_episode(rng, d.world_size, d.density, n_frames))
     return episodes

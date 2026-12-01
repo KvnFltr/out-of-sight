@@ -46,7 +46,8 @@ def test_scripted_revisit_has_exact_gap(gap):
         target = (int(rng.integers(size)), int(rng.integers(size))) if seed > 2 else [(0, 0), (31, 31), (0, 31)][seed]
         pos, acts, t_leave, t_re = scripted_revisit(rng, size, target, gap, burn_in=4)
         vis = np.array([in_view(p, target) for p in pos])
-        assert t_re - t_leave == gap
+        assert t_re - t_leave == gap and pos[t_re] == pos[t_leave - 1] and pos[t_re - 1] == pos[t_leave]
+        assert all(p != pos[t_leave] for p in pos[t_leave + 1 : t_re - 1]) or gap == 2
         assert vis[:t_leave].all() and not vis[t_leave:t_re].any() and vis[t_re]
         for p, q, a in zip(pos[:-1], pos[1:], acts, strict=False):
             assert (p == q) == (a == NOOP)  # every move is effective
@@ -94,3 +95,16 @@ def test_darkroom_env_reward():
     env.reset()
     _, r, _, _, _ = env.step(4)  # RIGHT onto the goal
     assert r == 1.0
+
+
+def test_chained_revisits_are_valid_and_dense():
+    rng = np.random.default_rng(4)
+    ep = make_episode(rng, 24, 0.08, 129, chained=True)
+    assert len(ep.positions) == len(ep.actions) == 129
+    moves = list(zip(map(tuple, ep.positions[:-1]), map(tuple, ep.positions[1:]), ep.actions[:-1], strict=True))
+    assert all((p == q) == (a == NOOP) for p, q, a in moves)
+    seen, revisits = set(), 0
+    for p in map(tuple, ep.positions):
+        revisits += p in seen
+        seen.add(p)
+    assert revisits > 10

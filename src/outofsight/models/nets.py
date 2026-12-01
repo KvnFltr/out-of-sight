@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from torch import Tensor
 
 from ..env.world import DOWN, LEFT, N_ACTIONS, N_IDS, RIGHT, UP, VIEW_CELLS
@@ -88,22 +89,63 @@ def revealed_cells(actions: Tensor) -> Tensor:
     return m
 
 
-class WorldModel(nn.Module):
-    """Action-conditioned latent dynamics: (z_<=t, a_<=t) -> z_{t+1}, one token per frame."""
+class FiLMConvHead(nn.Module):
+    """Local next-frame head on the 8x8 cell grid; the action modulates features (FiLM)."""
 
-    def __init__(self, mem: MemoryConfig, latent_channels: int, n_actions: int = N_ACTIONS):
+    def __init__(self, in_ch: int, out_ch: int, hidden: int, n_actions: int):
         super().__init__()
-        d, self.latent_dim = mem.d_model, latent_channels * VIEW_CELLS * VIEW_CELLS
-        self.mem = mem
-        self.inp = nn.Linear(self.latent_dim, d)
+        self.c1 = nn.Conv2d(in_ch, hidden, 3, padding=1)
+        self.c2 = nn.Conv2d(hidden, hidden, 3, padding=1)
+        self.c3 = nn.Conv2d(hidden, hidden, 3, padding=1)
+        self.out = nn.Conv2d(hidden, out_ch, 1)
+        self.film = nn.Embedding(n_actions, 4 * hidden)
+        nn.init.zeros_(self.film.weight)
+
+    def forward(self, x: Tensor, a: Tensor) -> Tensor:
+        g1, b1, g2, b2 = self.film(a)[:, :, None, None].chunk(4, dim=1)
+        h = F.gelu(self.c1(x) * (1 + g1) + b1)
+        h = F.gelu(self.c2(h) * (1 + g2) + b2)
+        return self.out(F.gelu(self.c3(h)))
+
+
+class WorldModel(nn.Module):
+    """Action-conditioned latent dynamics: (z_<=t, a_<=t) -> z_{t+1}.
+
+    Each frame is one token for the memory backbone (frames t and t-1 stacked, as in DQN),
+    and the backbone is the **only** path for information from frames before t-1. A small
+    FiLM conv head then predicts every cell of z_{t+1} from the current frame's cells plus
+    a spatial read-out of the backbone state. The head handles the local, action-dependent
+    shift; content that re-enters the view has to come from memory. With ``attn1`` the
+    model sees only frames t and t-1 (no memory).
+    """
+
+    def __init__(
+        self,
+        mem: MemoryConfig,
+        latent_channels: int,
+        n_actions: int = N_ACTIONS,
+        map_channels: int = 16,
+        head_width: int = 64,
+    ):
+        super().__init__()
+        d, c = mem.d_model, latent_channels
+        self.mem, self.map_channels = mem, map_channels
+        self.inp = nn.Linear(c * VIEW_CELLS * VIEW_CELLS, d)
+        self.inp_prev = nn.Linear(c * VIEW_CELLS * VIEW_CELLS, d)  # frame stacking: token t also sees frame t-1
         self.act = nn.Embedding(n_actions, d)
         self.backbone = build_memory(mem)
         self.norm = RMSNorm(d)
-        self.head = nn.Linear(d, self.latent_dim)
+        self.to_map = nn.Linear(d, map_channels * VIEW_CELLS * VIEW_CELLS)
+        self.head = FiLMConvHead(c + map_channels, c, head_width, n_actions)
 
     def forward(self, z: Tensor, a: Tensor) -> Tensor:
-        h = self.inp(z.flatten(2)) + self.act(a)
-        return self.head(self.norm(self.backbone(h))).view_as(z)
+        B, T = a.shape
+        prev = torch.cat([z[:, :1], z[:, :-1]], dim=1)
+        tok = self.inp(z.flatten(2)) + self.inp_prev(prev.flatten(2)) + self.act(a)
+        h = self.norm(self.backbone(tok))
+        m = self.to_map(h).view(B * T, self.map_channels, VIEW_CELLS, VIEW_CELLS)
+        x = torch.cat([z.flatten(0, 1).to(m.dtype), m], dim=1)
+        return self.head(x, a.flatten()).view_as(z)
 
 
 class ICLPolicy(nn.Module):
@@ -113,7 +155,10 @@ class ICLPolicy(nn.Module):
         super().__init__()
         d = mem.d_model
         self.mem, self.n_actions = mem, n_actions
+        self.size = int(round(n_obs**0.5))
         self.obs = nn.Embedding(n_obs, d)
+        self.obs_x = nn.Embedding(self.size, d)  # factorised position: generalises to unseen goals
+        self.obs_y = nn.Embedding(self.size, d)
         self.prev_act = nn.Embedding(n_actions + 1, d)  # index n_actions = episode start
         self.prev_rew = nn.Embedding(2, d)
         self.step = nn.Embedding(horizon, d)
@@ -122,7 +167,8 @@ class ICLPolicy(nn.Module):
         self.head = nn.Linear(d, n_actions)
 
     def forward(self, obs: Tensor, prev_act: Tensor, prev_rew: Tensor, step: Tensor) -> Tensor:
-        h = self.obs(obs) + self.prev_act(prev_act) + self.prev_rew(prev_rew) + self.step(step)
+        pos = self.obs(obs) + self.obs_x(obs % self.size) + self.obs_y(obs // self.size)
+        h = pos + self.prev_act(prev_act) + self.prev_rew(prev_rew) + self.step(step)
         return self.head(self.norm(self.backbone(h)))
 
 

@@ -132,10 +132,13 @@ def encode_splits(cfg: ExperimentCfg, paths: Paths, ae: ConvAutoencoder) -> None
             dtype=np.float16,
             shape=(len(store), store.max_len, cfg.tokenizer.channels, 8, 8),
         )
+        labels = np.zeros((len(store), store.max_len, 8, 8), dtype=np.int8)
         for i in range(len(store)):
             out[i] = ae.encode(frames_to_tensor(store.frames(i), dev)).half().cpu().numpy()
+            labels[i] = store.labels(i)
         out.flush()
         del out
+        np.save(paths.cache / f"labels_{split}.npy", labels)
         print(f"[tokenizer] cached latents for {split} ({len(store)} episodes)", flush=True)
 
 
@@ -151,7 +154,9 @@ def load_latents(paths: Paths, split: str, meta: dict[str, Any]) -> np.ndarray:
 
 
 def build_world_model(cfg: ExperimentCfg, variant: str) -> WorldModel:
-    return WorldModel(parse_variant(variant, **model_kwargs(cfg)), cfg.tokenizer.channels)
+    return WorldModel(
+        parse_variant(variant, **model_kwargs(cfg)), cfg.tokenizer.channels, head_width=cfg.model.head_width
+    )
 
 
 def train_world(cfg: ExperimentCfg, paths: Paths, variant: str, seed: int, job_id: str) -> dict[str, Any]:
@@ -160,19 +165,21 @@ def train_world(cfg: ExperimentCfg, paths: Paths, variant: str, seed: int, job_i
     tok_meta = torch.load(paths.ckpt / "tokenizer.pt", map_location="cpu", weights_only=False)["meta"]
     lat = load_latents(paths, "train", tok_meta)
     actions = EpisodeStore(paths.data / "train.npz").actions
+    has_obj = np.load(paths.cache / "labels_train.npy") > 0  # training-loss weighting only
     n = min(wc.n_train_episodes or len(lat), len(lat))
     model = build_world_model(cfg, variant)
     rng = np.random.default_rng([200, seed, acc.process_index])
 
     def batch_fn(_: int) -> list[torch.Tensor]:
         idx = rng.integers(n, size=wc.batch)
-        return [torch.from_numpy(lat[idx]), torch.from_numpy(actions[idx])]
+        return [torch.from_numpy(lat[idx]), torch.from_numpy(actions[idx]), torch.from_numpy(has_obj[idx])]
 
     def loss_fn(m: torch.nn.Module, b: list[torch.Tensor]) -> torch.Tensor:
-        z, a = b
+        z, a, obj = b
         pred = m(z[:, :-1], a[:, :-1]).float()
         err = (pred - z[:, 1:]).pow(2).mean(dim=2)  # (B, T, 8, 8)
-        w = 1.0 + (wc.revealed_weight - 1.0) * revealed_cells(a[:, :-1]).float()
+        rev = revealed_cells(a[:, :-1]).float()
+        w = 1.0 + (wc.revealed_weight - 1.0) * rev * (1.0 + (wc.object_weight - 1.0) * obj[:, 1:].float())
         return (err * w).sum() / w.sum()
 
     run_dir = paths.results / "runs" / job_id

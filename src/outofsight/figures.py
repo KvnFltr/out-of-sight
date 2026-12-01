@@ -242,8 +242,14 @@ def fig_ablations(cfg: ExperimentCfg, perm: dict, out: Path) -> dict:
         groups[ab.get("group", ab["name"])][ab["name"]] = ab
     k_star = max(k for k in cfg.eval.gaps if k <= cfg.data.episode_len)
     for group, abls in groups.items():
-        xs = {name: ab.get("x", name) for name, ab in abls.items()}
-        main_x = {"size": cfg.model.d_model, "data": cfg.data.n_train}.get(group)
+
+        def x_of(name: str, v: str) -> float:
+            if group == "size":  # measured parameter count, in millions
+                return perm[(name, v)][0]["n_params"] / 1e6
+            if name == "main":
+                return float(cfg.data.n_train if group == "data" else 0)
+            return float(abls[name].get("x", 0))
+
         fig, ax = plt.subplots(figsize=(4.5, 3.0))
         variants = ordered(sorted({v for ab in abls.values() for v in ab["variants"]}))
         table[group] = {}
@@ -251,9 +257,9 @@ def fig_ablations(cfg: ExperimentCfg, perm: dict, out: Path) -> dict:
             pts = []
             for name, ab in abls.items():
                 if v in ab["variants"] and (name, v) in perm:
-                    pts.append((xs[name], bootstrap_ci(by_gap(perm[(name, v)], "correct")[float(k_star)])))
-            if main_x is not None and ("main", v) in perm:
-                pts.append((main_x, bootstrap_ci(by_gap(perm[("main", v)], "correct")[float(k_star)])))
+                    pts.append((x_of(name, v), bootstrap_ci(by_gap(perm[(name, v)], "correct")[float(k_star)])))
+            if group in ("size", "data") and ("main", v) in perm:
+                pts.append((x_of("main", v), bootstrap_ci(by_gap(perm[("main", v)], "correct")[float(k_star)])))
             pts.sort(key=lambda p: p[0])
             if not pts:
                 continue
@@ -268,7 +274,7 @@ def fig_ablations(cfg: ExperimentCfg, perm: dict, out: Path) -> dict:
                 **st,
             )
         ax.set_xscale("log", base=2)
-        ax.set_xlabel({"size": "model width d", "data": "training episodes"}.get(group, group))
+        ax.set_xlabel({"size": "parameters (millions)", "data": "training episodes"}.get(group, group))
         ax.set_ylabel(f"accuracy at k = {k_star}")
         ax.set_ylim(-0.02, 1.02)
         ax.legend(fontsize=8)

@@ -51,7 +51,7 @@ budget per layer. Only the **memory backbone** changes:
 
 | variant | mechanism |
 |---|---|
-| no memory (`attn1`) | sees the current frame only (control) |
+| no memory (`attn1`) | sees the current token only, i.e. frames t and t-1 (control) |
 | attention-16 / 64 / 256 | causal sliding-window attention |
 | memory tokens (`memtok`) | 16-frame chunks plus 8 recurrent memory tokens (RMT-style) |
 | retrieval | 16-frame local attention plus exact top-8 retrieval of past frames |
@@ -60,8 +60,9 @@ budget per layer. Only the **memory backbone** changes:
 
 How the benchmark works: the floor colour encodes position, so *where am I* is always
 visible. Only *what was here* needs memory. Revisit episodes hide a target for exactly
-*k* frames. A frozen probe, trained only on real frames, checks whether the predicted
-frame shows the right object (identity) in the right cell (position). Full protocol:
+*k* frames, then step back onto the last position from which it was seen. A frozen
+probe, trained only on real frames, checks whether the predicted frame shows the right
+object (identity) in the right cell (position). Full protocol:
 [docs/index.md](docs/index.md).
 
 ## Results
@@ -81,7 +82,8 @@ pipeline and to choose the main configuration.
 **Design.** 8 world-model variants (no memory; attention-16, -64, -256; memory tokens;
 retrieval; SSM; hybrid), 3 training seeds each, 6000 steps. Gap suite *k* ∈ {8, 16, 32,
 64, 128, 256, 512} with 128 test episodes per gap; training episodes are 256 frames
-long, so *k* = 512 tests generalisation beyond the training length. Density suite at
+long (30% single revisits, 50% chained revisits, 20% random walks), so *k* = 512 tests
+generalisation beyond the training length. Density suite at
 *k* = 64 with object density {0.04, 0.08, 0.16}. The same 8 variants as Algorithm
 Distillation policies, 3 seeds each, evaluated on 16 held-out goals x 8 repeats for 16
 consecutive episodes. Ablations, one seed each: model size (d = 128 / 256 / 384) and
@@ -100,7 +102,7 @@ multiple-comparison correction, so read them as estimates with uncertainty.
    no memory, at every *k* > 32.
 2. *Window limits (sanity check).* For each attention window *W* against no memory, at
    every *k* > 2*W*. We expect the difference to fall to ≈ 0 once *k* exceeds the
-   receptive field L·(W−1).
+   receptive field L·(W−1)+1 (frames t and t−1 are stacked in each token).
 3. *Interference.* Accuracy at density 0.16 vs 0.04 (*k* = 64), per variant.
 4. *In-context learning.* Last-episode minus first-episode return on held-out goals,
    per variant.
@@ -143,6 +145,9 @@ adds linear attention in about 30 lines.
 
 - The worlds are 2D grids with static objects and an observable position. This isolates
   memory on purpose but leaves out 3D perception, moving objects and path integration.
+- Revisits return to the exact viewpoint of the last sighting, so recall is keyed by
+  position. Recalling an object from a *new* viewpoint is harder: in our pilot no model
+  managed it at this scale. It is not measured here.
 - Models are small (≈1 to 15M parameters) and trained briefly, so the conclusions are
   about mechanisms at this scale. They are not claims about large video models.
 - The tokenizer and probe are frozen and shared. A probe miss can come from the

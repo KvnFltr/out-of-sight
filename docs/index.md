@@ -27,11 +27,21 @@ The floor makes *where am I* observable. Only *what was here* needs memory. This
 the benchmark focused on memory instead of path integration.
 
 **Revisit episodes.** A target object starts in view for `burn_in` steps. The agent
-walks out of view, wanders for exactly `k` frames with the target out of view (a momentum
-random walk constrained to stay out of view and to be able to return in time), then
-steps back so the target re-enters the view at frame `t_r`. Every move is effective
-(never blocked by a wall), so actions fully determine the view shift. While the target
-is out of view, the agent sees other objects, which act as distractors.
+walks out of view and wanders for exactly `k` frames with the target out of view. The
+wander is a momentum random walk constrained by a BFS distance field so that it stays
+out of view and can still get back in time. At frame `t_r` the agent steps back onto
+**the last position from which it saw the target**. Because the world is static, frame
+`t_r` equals the frame seen `k + 1` steps earlier. Recall is keyed by position, which
+the floor colour makes observable, so the test needs no path integration. Every move
+is effective (never blocked by a wall), so actions fully determine the view shift.
+While the target is out of view, the agent sees other objects, which act as
+distractors.
+
+*Why exact revisits.* In an earlier version, the agent came back to *any* position from
+which the target was visible. Recall then needed the displacement since the last
+sighting. In the CPU pilot (5M-parameter frame-token models) every mechanism, including
+full attention, stayed at 0% even at `k = 4`, so that version could not tell the
+mechanisms apart. Recall from a new viewpoint is left for future work.
 
 **Splits.** Every episode is generated from the seed `(split code, index)`. Training,
 validation, the gap suite and the density suite use disjoint seed streams, so no test
@@ -54,17 +64,17 @@ no weight updates. Any improvement across those episodes comes from its context.
 
 | component | design |
 |---|---|
-| tokenizer | conv autoencoder, 64x64x3 to 8x8xC (C = 8); one latent cell per world cell; frozen |
+| tokenizer | cell-aligned patch autoencoder (stride-8 conv + 1x1 convs), 64x64x3 to 8x8xC (C = 8); latent cell (i, j) encodes exactly world cell (i, j); frozen |
 | probe | per-cell MLP on latents to 25 classes (empty + 24 identities); trained on real-frame latents only; frozen |
-| world model | linear in (latent + action embedding), then memory backbone, then linear out; predicts the next latent; MSE with newly revealed cells up-weighted (x4) |
-| policy | embeddings of (obs, previous action, previous reward, step-in-episode), then memory backbone, then action logits; cross-entropy on the source algorithm's actions |
+| world model | one token per frame (linear(frame t) + linear(frame t-1) + action embedding; two stacked frames as in DQN) through the memory backbone, the only path for older information. A FiLM-conditioned 3x3 conv head predicts the next latent from the current frame's cells plus a spatial read-out of the backbone state. MSE, with newly revealed cells up-weighted (x4) |
+| policy | embeddings of (cell, x, y, previous action, previous reward, step-in-episode), then memory backbone, then action logits; cross-entropy on the source algorithm's actions |
 
 Memory backbones (same depth, same width, ~4d² parameters per mixer):
 
 | name | mechanism | memory reach |
 |---|---|---|
-| `attn1` | attention over the current frame only: the **no-memory control** | 0 |
-| `attn16/64/256` | causal sliding-window attention with RoPE | L·(W−1) frames through stacked windows |
+| `attn1` | attention over the current token only (frames t and t-1): the **no-memory control** | 1 frame |
+| `attn16/64/256` | causal sliding-window attention with RoPE | L·(W−1)+1 frames through stacked windows |
 | `memtok` | 16-frame chunks with 8 read/write memory tokens carried across chunks (RMT) | unbounded, fixed size |
 | `retrieval` | 16-frame local attention, plus top-8 retrieval over all earlier frames in every other layer | unbounded, grows with T |
 | `ssm` | diagonal input-gated linear recurrence (minGRU/HGRN family), log-space parallel scan | unbounded, fixed size |

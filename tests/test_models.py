@@ -82,3 +82,16 @@ def test_revealed_cells():
     m = revealed_cells(torch.tensor([UP, DOWN, LEFT, RIGHT, NOOP]))
     assert m[0, 0].all() and m[1, 7].all() and m[2, :, 0].all() and m[3, :, 7].all() and not m[4].any()
     assert m[:4].sum() == 32
+
+
+@pytest.mark.parametrize("variant,uses_past", [("attn1", False), ("attn8", True), ("ssm", True)])
+def test_world_model_memory_path(variant, uses_past):
+    """Only the backbone carries the past: with attn1 the prediction at t ignores frames < t - 1."""
+    torch.manual_seed(0)
+    wm = WorldModel(parse_variant(variant, **KW), latent_channels=4).eval()
+    z, a = torch.randn(1, 12, 4, 8, 8), torch.randint(0, 5, (1, 12))
+    z2 = z.clone()
+    z2[:, 5] += 1.0
+    y, y2 = wm(z, a), wm(z2, a)
+    assert torch.allclose(y[:, :5], y2[:, :5], atol=1e-5)  # causal
+    assert torch.allclose(y[:, 7], y2[:, 7], atol=1e-5) != uses_past  # 2 frames later

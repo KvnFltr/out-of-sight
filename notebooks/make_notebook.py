@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-REF = "v0.2.1-prereg"  # git tag of the pre-registered code; the main runs use exactly this version
+REF = "v0.2.2-prereg"  # git tag of the pre-registered code; the main runs use exactly this version
 
 MD_INTRO = f"""# Out of Sight: main experiments (Kaggle, 2x T4)
 
@@ -22,60 +22,8 @@ CELLS = [
     ("markdown", MD_INTRO),
     (
         "code",
-        f"""!nvidia-smi -L
-!pip install -q "outofsight[torch] @ git+https://github.com/KvnFltr/out-of-sight@{REF}"
-!oos --help | head -n 5""",
-    ),
-    (
-        "code",
-        """import os, subprocess, sys, time, shutil
-CFG, WORK, RES = "main", "/kaggle/working/oos_work", "/kaggle/working/results"
-BASE = ["oos", "--config", CFG, "--workdir", WORK, "--results", RES]
-def run(*args, gpu=0):
-    env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(gpu))
-    print("$", " ".join(BASE + list(args)), flush=True)
-    subprocess.run(BASE + list(args), check=True, env=env)
-t_start = time.time()
-run("data")
-run("train", "--what", "tokenizer")
-run("suite", "--list")""",
-    ),
-    (
-        "code",
-        """# Two independent job queues, one per T4 (many small models: more throughput than DDP).
-n_gpu = max(1, int(subprocess.run(["nvidia-smi", "-L"], capture_output=True, text=True).stdout.count("GPU ")))
-procs = []
-for q in range(n_gpu):
-    log = open(f"/kaggle/working/queue{q}.log", "w")
-    env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(q))
-    deadline = str(t_start + 10.5 * 3600)  # Kaggle stops sessions at 12 h: leave time for figures and zips
-    procs.append(subprocess.Popen(BASE + ["suite", "--queue", f"{q}/{n_gpu}", "--deadline", deadline], stdout=log, stderr=subprocess.STDOUT, env=env))
-while any(p.poll() is None for p in procs):
-    time.sleep(300)
-    for q in range(n_gpu):
-        tail = open(f"/kaggle/working/queue{q}.log").read().strip().splitlines()[-1:]
-        print(f"[{(time.time() - t_start) / 3600:.2f} h] queue {q}: {tail}", flush=True)
-print("exit codes:", [p.returncode for p in procs])
-assert all(p.returncode == 0 for p in procs), "a queue failed: see /kaggle/working/queue*.log"
-""",
-    ),
-    (
-        "code",
-        """run("eval", "--what", "reference")
-run("eval", "--what", "cost")
-run("figures")
-run("suite", "--list")
-print(open(f"{RES}/table.md").read())
-print(f"total wall-clock: {(time.time() - t_start) / 3600:.2f} h")""",
-    ),
-    (
-        "code",
-        """for q in range(2):
-    if os.path.exists(f"/kaggle/working/queue{q}.log"):
-        shutil.copy(f"/kaggle/working/queue{q}.log", f"{RES}/queue{q}.log")
-shutil.make_archive("/kaggle/working/results_main", "zip", RES)
-shutil.make_archive("/kaggle/working/checkpoints_main", "zip", f"{WORK}/ckpt")
-print(os.listdir("/kaggle/working"))""",
+        f"""!pip install -q "outofsight[torch] @ git+https://github.com/KvnFltr/out-of-sight@{REF}"
+!oos --config main --workdir /kaggle/working/oos_work --results /kaggle/working/results kaggle""",
     ),
 ]
 

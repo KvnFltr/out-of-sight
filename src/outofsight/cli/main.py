@@ -60,6 +60,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     f = sub.add_parser("figures", help="figures, tables, LaTeX macros and hero GIF from results/")
     f.add_argument("--readme", default=None, help="also refresh the results block of this README")
+    k = sub.add_parser("kaggle", help="everything on a Kaggle GPU session, one queue per GPU, then zips")
+    k.add_argument("--hours", type=float, default=10.5, help="no new job starts after this many hours")
     a = sub.add_parser("all", help="data -> tokenizer -> suite -> reference -> cost -> figures")
     a.add_argument("--skip-cost", action="store_true")
     return p
@@ -90,6 +92,13 @@ def main(argv: list[str] | None = None) -> None:
     paths = Paths(Path(args.workdir or f"oos_work/{cfg.name}"), Path(args.results or f"results/{cfg.name}"))
     paths.results.mkdir(parents=True, exist_ok=True)
 
+    if args.cmd == "kaggle":
+        from ..kaggle import run_kaggle
+
+        base = ["--config", args.config, "--workdir", str(paths.work), "--results", str(paths.results)]
+        base += [x for s in args.set for x in ("--set", s)] + [x for p in args.plugin for x in ("--plugin", p)]
+        run_kaggle(base, paths.results, paths.work, args.hours)
+        return
     if args.cmd in ("data", "all"):
         from ..data.generate import generate_all
 

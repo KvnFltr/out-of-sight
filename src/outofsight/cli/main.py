@@ -63,6 +63,10 @@ def build_parser() -> argparse.ArgumentParser:
     g = sub.add_parser("diagnose", help="reproducible diagnostics reported in the paper")
     g.add_argument("--what", choices=["memorization"], default="memorization")
     g.add_argument("--small", type=int, default=600, help="size of the small training pool")
+    h = sub.add_parser("hub", help="write Hugging Face cards; with --upload, publish checkpoints and data")
+    h.add_argument("--model-repo", default="KvnFltr/out-of-sight")
+    h.add_argument("--dataset-repo", default="KvnFltr/out-of-sight-data")
+    h.add_argument("--upload", action="store_true", help="requires `huggingface-cli login` beforehand")
     k = sub.add_parser("kaggle", help="everything on a Kaggle GPU session, one queue per GPU, then zips")
     k.add_argument("--hours", type=float, default=10.5, help="no new job starts after this many hours")
     a = sub.add_parser("all", help="data -> tokenizer -> suite -> reference -> cost -> figures")
@@ -95,6 +99,15 @@ def main(argv: list[str] | None = None) -> None:
     paths = Paths(Path(args.workdir or f"oos_work/{cfg.name}"), Path(args.results or f"results/{cfg.name}"))
     paths.results.mkdir(parents=True, exist_ok=True)
 
+    if args.cmd == "hub":
+        from ..hub import upload, write_cards
+
+        if args.upload:
+            upload(cfg, paths, args.model_repo, args.dataset_repo)
+        else:
+            for card in write_cards(cfg, paths, args.dataset_repo):
+                print(card)
+        return
     if args.cmd == "diagnose":
         from ..diagnostics import memorization
 

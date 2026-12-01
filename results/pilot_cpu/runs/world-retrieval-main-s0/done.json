@@ -1,0 +1,13 @@
+{
+ "job": "world-retrieval-main-s0",
+ "task": "world",
+ "variant": "retrieval",
+ "seed": 0,
+ "ablation": "main",
+ "overrides": {},
+ "n_params": 1997796,
+ "n_train_episodes": 20000,
+ "train_time_s": 1343.275148153305,
+ "steps_per_s": 2.2333473556213046,
+ "final_loss": 1.0036109185218811
+}

@@ -1,0 +1,13 @@
+{
+ "job": "world-ssm-main-s0",
+ "task": "world",
+ "variant": "ssm",
+ "seed": 0,
+ "ablation": "main",
+ "overrides": {},
+ "n_params": 2003268,
+ "n_train_episodes": 20000,
+ "train_time_s": 2517.2026517391205,
+ "steps_per_s": 1.1917991576591251,
+ "final_loss": 1.2191766333580016
+}

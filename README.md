@@ -9,7 +9,7 @@ An object leaves the frame. *k* frames later the camera turns back. Does the mod
 remember what was there?
 
 <!-- HERO -->
-![The same object leaves and comes back; each column is a different memory mechanism](results/pilot/figures/hero.gif)
+![The same object leaves and comes back; each column is a different memory mechanism](results/pilot_cpu/figures/hero.gif)
 
 *CPU pilot (1 seed, small models). Left: ground truth. Other columns: the one-step
 prediction of world models that differ **only** in their memory mechanism. The red box
@@ -67,9 +67,36 @@ object (identity) in the right cell (position). Full protocol:
 
 ## Results
 
+**CPU pilot** (1 seed, 2-layer models) below. The pre-registered main runs (3 seeds, 6-layer
+models, 2x T4) replace this block when they finish.
+
 <!-- RESULTS -->
-Main results (3 seeds, Kaggle 2x T4) will appear here after the pre-registered runs.
-CPU pilot (1 seed, d=128, 4 layers, 64-frame training episodes) below.
+*Config `pilot`: 1 seed(s), d=256, 2 layers, 64-frame training episodes. Shaded bands and brackets: 95% bootstrap CIs.*
+
+![Reappearance accuracy vs gap](results/pilot_cpu/figures/permanence_vs_gap.png)
+
+Reappearance accuracy (probe reads the right identity in the right cell), by gap *k*:
+
+| variant | params | k=4 | k=8 | k=16 | k=32 | k=48 | k=96 |
+|---|---|---|---|---|---|---|---|
+| no memory | 2.0M | 0.00 [0.00, 0.00] | 0.00 [0.00, 0.00] | 0.00 [0.00, 0.00] | 0.00 [0.00, 0.00] | 0.00 [0.00, 0.00] | 0.00 [0.00, 0.00] |
+| attention-16 | 2.0M | 0.67 [0.55, 0.80] | 0.69 [0.58, 0.80] | 0.02 [0.00, 0.05] | 0.00 [0.00, 0.00] | 0.00 [0.00, 0.00] | 0.02 [0.00, 0.05] |
+| attention-64 | 2.0M | 0.66 [0.53, 0.78] | 0.66 [0.55, 0.77] | 0.50 [0.38, 0.62] | 0.47 [0.34, 0.59] | 0.25 [0.16, 0.36] | 0.00 [0.00, 0.00] |
+| memory tokens | 2.0M | 0.39 [0.27, 0.52] | 0.25 [0.14, 0.36] | 0.06 [0.02, 0.12] | 0.02 [0.00, 0.05] | 0.00 [0.00, 0.00] | 0.00 [0.00, 0.00] |
+| retrieval | 2.0M | 0.59 [0.47, 0.70] | 0.64 [0.52, 0.77] | 0.34 [0.23, 0.47] | 0.17 [0.09, 0.27] | 0.22 [0.12, 0.33] | 0.08 [0.02, 0.14] |
+| SSM | 2.0M | 0.12 [0.05, 0.20] | 0.03 [0.00, 0.08] | 0.02 [0.00, 0.05] | 0.00 [0.00, 0.00] | 0.00 [0.00, 0.00] | 0.00 [0.00, 0.00] |
+| hybrid | 2.0M | 0.75 [0.64, 0.86] | 0.69 [0.58, 0.80] | 0.00 [0.00, 0.00] | 0.00 [0.00, 0.00] | 0.00 [0.00, 0.00] | 0.02 [0.00, 0.05] |
+| oracle | - | 1.00 [1.00, 1.00] | 1.00 [1.00, 1.00] | 1.00 [1.00, 1.00] | 1.00 [1.00, 1.00] | 1.00 [1.00, 1.00] | 1.00 [1.00, 1.00] |
+
+![In-context return per episode](results/pilot_cpu/figures/incontext_return.png)
+
+| policy | return, episode 1 | return, last episode | last - first [95% CI] |
+|---|---|---|---|
+| attention-16 | 0.95 | 4.58 | +3.62 [+1.95, +5.28] |
+| SSM | 0.97 | 12.52 | +11.55 [+9.89, +13.09] |
+| oracle (shortest path) | | 16.62 | |
+
+![Compute cost vs context length](results/pilot_cpu/figures/cost_cpu.png)
 <!-- /RESULTS -->
 
 ## Pre-registration (frozen before the main runs)

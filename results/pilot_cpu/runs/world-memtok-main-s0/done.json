@@ -1,0 +1,13 @@
+{
+ "job": "world-memtok-main-s0",
+ "task": "world",
+ "variant": "memtok",
+ "seed": 0,
+ "ablation": "main",
+ "overrides": {},
+ "n_params": 2002148,
+ "n_train_episodes": 20000,
+ "train_time_s": 2401.6398565769196,
+ "steps_per_s": 1.2491464912128536,
+ "final_loss": 1.1372474372386931
+}

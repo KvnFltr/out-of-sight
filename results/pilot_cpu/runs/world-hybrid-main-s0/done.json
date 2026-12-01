@@ -1,0 +1,13 @@
+{
+ "job": "world-hybrid-main-s0",
+ "task": "world",
+ "variant": "hybrid",
+ "seed": 0,
+ "ablation": "main",
+ "overrides": {},
+ "n_params": 2000532,
+ "n_train_episodes": 20000,
+ "train_time_s": 3546.163738965988,
+ "steps_per_s": 0.8459846247468421,
+ "final_loss": 1.0156259846687317
+}

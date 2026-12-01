@@ -1,0 +1,12 @@
+{
+ "job": "policy-ssm-main-s0",
+ "task": "policy",
+ "variant": "ssm",
+ "seed": 0,
+ "ablation": "main",
+ "overrides": {},
+ "n_params": 1615973,
+ "train_time_s": 919.3462283611298,
+ "steps_per_s": 1.6315942282963092,
+ "final_loss": 0.5844098210334778
+}

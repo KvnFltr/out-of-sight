@@ -1,0 +1,13 @@
+{
+ "job": "world-attn1-main-s0",
+ "task": "world",
+ "variant": "attn1",
+ "seed": 0,
+ "ablation": "main",
+ "overrides": {},
+ "n_params": 1997796,
+ "n_train_episodes": 20000,
+ "train_time_s": 2629.2961225509644,
+ "steps_per_s": 1.1409897783173146,
+ "final_loss": 1.3159797811508178
+}

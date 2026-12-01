@@ -143,6 +143,9 @@ def fig_permanence(
     ax.axvline(cfg.data.episode_len, color=INK2, linewidth=1, linestyle=(0, (1, 3)))
     ax.text(cfg.data.episode_len, ax.get_ylim()[1], " training length", color=INK2, fontsize=7, va="top")
     ax.set_xscale("log", base=2)
+    gaps = sorted(cfg.eval.gaps)
+    ax.set_xticks(gaps, [str(k) for k in gaps])
+    ax.minorticks_off()
     ax.set_xlabel("frames out of view (gap k)")
     ax.set_ylabel(ylabel)
     if key == "correct":

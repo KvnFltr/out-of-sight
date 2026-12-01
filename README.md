@@ -92,9 +92,10 @@ long (30% single revisits, 50% chained revisits, 20% random walks), so *k* = 512
 generalisation beyond the training length. Density suite at
 *k* = 64 with object density {0.04, 0.08, 0.16}. The same 8 variants as Algorithm
 Distillation policies, 3 seeds each, evaluated on 16 held-out goals x 8 repeats for 16
-consecutive episodes. Ablations, one seed each, for attention-256, memory tokens,
-retrieval, SSM and hybrid: model size (3 or 6 layers at d = 256, 8 layers at d = 384) and
-data size (5k / 15k / 50k procedurally generated training worlds).
+consecutive episodes. Ablations, one seed each, for attention-256, SSM and hybrid: model
+size (3 or 6 layers at d = 256, 8 layers at d = 384) and data size (5k vs 50k
+procedurally generated training worlds). Jobs run in priority order (main grid by seed,
+then ablations). A job not started 10.5 h into the Kaggle session is reported as not run.
 
 **Primary metric.** Reappearance accuracy: whether the frozen probe gives the target's
 identity at the target's cell in the predicted frame *t_r*.

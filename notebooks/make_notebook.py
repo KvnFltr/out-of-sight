@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-REF = "v0.2.0-prereg"  # git tag of the pre-registered code; the main runs use exactly this version
+REF = "v0.2.1-prereg"  # git tag of the pre-registered code; the main runs use exactly this version
 
 MD_INTRO = f"""# Out of Sight: main experiments (Kaggle, 2x T4)
 
@@ -48,7 +48,8 @@ procs = []
 for q in range(n_gpu):
     log = open(f"/kaggle/working/queue{q}.log", "w")
     env = dict(os.environ, CUDA_VISIBLE_DEVICES=str(q))
-    procs.append(subprocess.Popen(BASE + ["suite", "--queue", f"{q}/{n_gpu}"], stdout=log, stderr=subprocess.STDOUT, env=env))
+    deadline = str(t_start + 10.5 * 3600)  # Kaggle stops sessions at 12 h: leave time for figures and zips
+    procs.append(subprocess.Popen(BASE + ["suite", "--queue", f"{q}/{n_gpu}", "--deadline", deadline], stdout=log, stderr=subprocess.STDOUT, env=env))
 while any(p.poll() is None for p in procs):
     time.sleep(300)
     for q in range(n_gpu):

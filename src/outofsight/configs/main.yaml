@@ -11,7 +11,6 @@ cost: {lengths: [64, 128, 256, 512, 1024, 2048], batch: 4, iters: 5}
 variants: [attn1, attn16, attn64, attn256, memtok, retrieval, ssm, hybrid]
 seeds: [0, 1, 2]
 ablations:
-  - {name: size-s, group: size, x: 2.5, variants: [attn256, memtok, retrieval, ssm, hybrid], overrides: {model.n_layers: 3}}
-  - {name: size-l, group: size, x: 14, variants: [attn256, memtok, retrieval, ssm, hybrid], overrides: {model.d_model: 384, model.n_layers: 8, model.n_heads: 6}}
-  - {name: data-5k, group: data, x: 5000, variants: [attn256, memtok, retrieval, ssm, hybrid], overrides: {world.n_train_episodes: 5000}}
-  - {name: data-15k, group: data, x: 15000, variants: [attn256, memtok, retrieval, ssm, hybrid], overrides: {world.n_train_episodes: 15000}}
+  - {name: size-s, group: size, x: 2.5, variants: [attn256, ssm, hybrid], overrides: {model.n_layers: 3}}
+  - {name: size-l, group: size, x: 14, variants: [attn256, ssm, hybrid], overrides: {model.d_model: 384, model.n_layers: 8, model.n_heads: 6}}
+  - {name: data-5k, group: data, x: 5000, variants: [attn256, ssm, hybrid], overrides: {world.n_train_episodes: 5000}}

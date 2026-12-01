@@ -54,6 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("suite", help="train + evaluate every job of the config (cached)")
     s.add_argument("--queue", default="0/1", help="i/n: run the i-th of n balanced queues")
+    s.add_argument("--deadline", type=float, default=None, help="unix time after which no new job starts")
     s.add_argument("--force", action="store_true")
     s.add_argument("--list", action="store_true", help="only print the job list and status")
 
@@ -109,7 +110,7 @@ def main(argv: list[str] | None = None) -> None:
                 print(("done  " if done else "todo  ") + job_id)
             return
         q, n = (int(v) for v in getattr(args, "queue", "0/1").split("/"))
-        run_suite(cfg, paths, q, n, force=getattr(args, "force", False))
+        run_suite(cfg, paths, q, n, force=getattr(args, "force", False), deadline=getattr(args, "deadline", None))
     if args.cmd == "all":
         from ..eval.evaluate import measure_cost, reference_returns
         from ..train.common import get_accelerator

@@ -107,8 +107,10 @@ code and `src/outofsight/configs/main.yaml`. The CPU pilot was used only to chec
 pipeline and to choose the main configuration.
 
 **Why 50k training worlds.** In the CPU pilot, a world model trained on 600 worlds (each
-seen about 80 times) recalled the hidden object in 99% of *training* episodes and 0% of
-test episodes. It had memorised the worlds in its weights instead of using its context.
+seen 80 times) recalled the hidden object in 100% of *training* revisits and 1% of
+held-out ones. Trained on 20,000 worlds, it scored 33% on both. It had memorised the small
+set of worlds in its weights instead of using its context
+(`results/fast/diagnostics/memorization.json`, reproduce with `oos --config fast diagnose`).
 The main runs therefore draw from 50k procedurally generated worlds, so each world is seen
 about 4 times.
 

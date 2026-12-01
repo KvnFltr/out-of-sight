@@ -146,12 +146,12 @@ def scripted_revisit(
 
 
 def chained_revisits(
-    rng: np.random.Generator, size: int, start: Pos, n_steps: int, max_gap: int
+    rng: np.random.Generator, size: int, start: Pos, n_steps: int, max_gap: int, world: World | None = None
 ) -> tuple[list[Pos], list[int]]:
     """Back-to-back leave-and-return excursions (dense memory signal for training).
 
-    Each excursion picks a random in-bounds cell currently in view, leaves its view for a
-    log-uniform gap and steps back onto the last position that saw it.
+    Each excursion picks a visible object (a random visible cell if none), leaves its view for
+    a log-uniform gap and comes back to the last position that saw it.
     """
     positions, actions = [start], []
     while True:
@@ -164,6 +164,12 @@ def chained_revisits(
         lo_x, hi_x = max(pos[0] - 4, 0), min(pos[0] + 3, size - 1)
         lo_y, hi_y = max(pos[1] - 4, 0), min(pos[1] + 3, size - 1)
         target = (int(rng.integers(lo_x, hi_x + 1)), int(rng.integers(lo_y, hi_y + 1)))
+        if world is not None:
+            ids = world.view_ids(np.array(pos))[0]
+            cy, cx = np.nonzero(ids >= 0)
+            if len(cx):
+                j = int(rng.integers(len(cx)))
+                target = (pos[0] + int(cx[j]) - 4, pos[1] + int(cy[j]) - 4)
         p, a, _, _ = scripted_revisit(rng, size, target, gap, burn_in=1, start=pos)
         if len(a) > left:  # did not fit: finish with a random walk
             more_pos, more_act = random_walk(rng, pos, left, size)
@@ -208,7 +214,7 @@ def make_episode(
         world = random_world(rng, size, density)
         start = (int(rng.integers(size)), int(rng.integers(size)))
         if chained:
-            positions, actions = chained_revisits(rng, size, start, n_frames - 1, max(n_frames - 12, 2))
+            positions, actions = chained_revisits(rng, size, start, n_frames - 1, max(n_frames - 12, 2), world)
         else:
             positions, actions = random_walk(rng, start, n_frames - 1, size)
         return Episode(world, np.array(positions), np.array(actions + [NOOP]), np.full(3, -1))

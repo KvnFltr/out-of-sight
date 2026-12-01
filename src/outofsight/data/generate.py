@@ -7,6 +7,8 @@ always on tasks the policy never saw.
 
 from __future__ import annotations
 
+import os
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -19,11 +21,26 @@ from .store import save_episodes
 SPLITS = {"train": 0, "val": 1, "gaps": 2, "density": 3, "darkroom": 4}
 
 
-def world_split(cfg: ExperimentCfg, split: str, n: int) -> list[Episode]:
+def world_split(cfg: ExperimentCfg, split: str, n: int, start: int = 0) -> list[Episode]:
+    """Episodes ``start .. start + n - 1`` of a split; large pools are generated in parallel."""
+    if n >= 2000 and start == 0 and (os.cpu_count() or 1) > 1:
+        workers = os.cpu_count() or 1
+        bounds = np.linspace(0, n, workers * 4 + 1).astype(int)
+        with ProcessPoolExecutor(workers) as ex:
+            starts, ends = bounds[:-1], bounds[1:]
+            k = len(starts)
+            parts = ex.map(
+                world_split,
+                [cfg] * k,
+                [split] * k,
+                [int(b - a) for a, b in zip(starts, ends, strict=True)],
+                [int(a) for a in starts],
+            )
+            return [e for part in parts for e in part]
     d = cfg.data
     n_frames, max_gap = d.episode_len + 1, d.episode_len - d.burn_in - 10
     episodes = []
-    for i in range(n):
+    for i in range(start, start + n):
         rng = np.random.default_rng([SPLITS[split], i])
         r = rng.random()
         if r < d.p_scripted:

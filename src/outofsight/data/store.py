@@ -11,6 +11,7 @@ import numpy as np
 
 from ..env.trajectories import Episode
 from ..env.world import World, cell_labels
+from .latents import frame_latents
 
 
 def pack(episodes: list[Episode]) -> dict[str, np.ndarray]:
@@ -51,12 +52,20 @@ class EpisodeStore:
         with np.load(path) as f:
             self.arrays = {k: f[k] for k in f.files}
         a = self.arrays
-        size = int(a["world_size"])
-        self.worlds = [World(size, a["objects"][i, : a["n_objects"][i]]) for i in range(len(a["lengths"]))]
+        self.size = int(a["world_size"])
         self.positions, self.actions, self.lengths = a["positions"], a["actions"].astype(np.int64), a["lengths"]
 
     def __len__(self) -> int:
-        return len(self.worlds)
+        return len(self.lengths)
+
+    def world(self, i: int) -> World:
+        """Built on demand: a pool of 10^5 worlds would not fit in memory as World objects."""
+        a = self.arrays
+        return World(self.size, a["objects"][i, : a["n_objects"][i]])
+
+    def latents(self, i: int, table: np.ndarray, length: int | None = None) -> np.ndarray:
+        """Exact tokenizer latents (L, C, 8, 8) via the per-cell lookup table (see data/latents.py)."""
+        return frame_latents(self.world(i), self.positions[i, :length], table)
 
     @property
     def max_len(self) -> int:
@@ -64,17 +73,17 @@ class EpisodeStore:
 
     def frames(self, i: int) -> np.ndarray:
         """uint8 (max_len, 64, 64, 3); frames past the episode end repeat the last frame."""
-        return self.worlds[i].render(self.positions[i])
+        return self.world(i).render(self.positions[i])
 
     def labels(self, i: int) -> np.ndarray:
-        return cell_labels(self.worlds[i].view_ids(self.positions[i]))
+        return cell_labels(self.world(i).view_ids(self.positions[i]))
 
     def random_frames(self, rng: np.random.Generator, n: int) -> tuple[np.ndarray, np.ndarray]:
         idx = rng.integers(len(self), size=n)
         ts = (rng.random(n) * self.lengths[idx]).astype(np.int64)
-        frames = np.stack([self.worlds[i].render(self.positions[i, t])[0] for i, t in zip(idx, ts, strict=True)])
+        frames = np.stack([self.world(i).render(self.positions[i, t])[0] for i, t in zip(idx, ts, strict=True)])
         labels = np.stack(
-            [cell_labels(self.worlds[i].view_ids(self.positions[i, t]))[0] for i, t in zip(idx, ts, strict=True)]
+            [cell_labels(self.world(i).view_ids(self.positions[i, t]))[0] for i, t in zip(idx, ts, strict=True)]
         )
         return frames, labels
 

@@ -79,6 +79,12 @@ run. The tag and its commit date are the public record. The main runs use exactl
 code and `src/outofsight/configs/main.yaml`. The CPU pilot was used only to check the
 pipeline and to choose the main configuration.
 
+**Why 50k training worlds.** In the CPU pilot, a world model trained on 600 worlds (each
+seen about 80 times) recalled the hidden object in 99% of *training* episodes and 0% of
+test episodes. It had memorised the worlds in its weights instead of using its context.
+The main runs therefore draw from 50k procedurally generated worlds, so each world is seen
+about 4 times.
+
 **Design.** 8 world-model variants (no memory; attention-16, -64, -256; memory tokens;
 retrieval; SSM; hybrid), 3 training seeds each, 6000 steps. Gap suite *k* ∈ {8, 16, 32,
 64, 128, 256, 512} with 128 test episodes per gap; training episodes are 256 frames
@@ -86,9 +92,9 @@ long (30% single revisits, 50% chained revisits, 20% random walks), so *k* = 512
 generalisation beyond the training length. Density suite at
 *k* = 64 with object density {0.04, 0.08, 0.16}. The same 8 variants as Algorithm
 Distillation policies, 3 seeds each, evaluated on 16 held-out goals x 8 repeats for 16
-consecutive episodes. Ablations, one seed each: model size (d = 128 / 256 / 384) and
-data size (500 / 1000 / 2000 episodes) for attention-256, memory tokens, retrieval, SSM
-and hybrid.
+consecutive episodes. Ablations, one seed each, for attention-256, memory tokens,
+retrieval, SSM and hybrid: model size (3 or 6 layers at d = 256, 8 layers at d = 384) and
+data size (5k / 15k / 50k procedurally generated training worlds).
 
 **Primary metric.** Reappearance accuracy: whether the frozen probe gives the target's
 identity at the target's cell in the predicted frame *t_r*.

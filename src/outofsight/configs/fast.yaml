@@ -1,0 +1,11 @@
+# Fast CPU design checks (~15 min per world model): smaller worlds and shorter episodes.
+name: fast
+data: {world_size: 16, density: 0.08, episode_len: 48, n_train: 20000, n_val: 16, p_scripted: 0.3, p_chained: 0.5}
+eval: {gaps: [4, 8, 16, 32], n_episodes: 48, densities: [0.08], density_gap: 16, gif_gap: 16, batch: 48}
+tokenizer: {channels: 4, width: 32, steps: 1000, batch: 64, lr: 1.0e-3, probe_steps: 600}
+model: {d_model: 256, n_layers: 2, n_heads: 4, local_window: 16, mem_tokens: 8, topk: 8, head_width: 32}
+world: {steps: 3000, batch: 16, lr: 1.0e-3, warmup: 100, object_weight: 10.0}
+policy: {steps: 1500, batch: 16, lr: 1.0e-3, warmup: 100}
+darkroom: {size: 9, horizon: 20, n_episodes: 8, hist_per_goal: 16, n_test_goals: 16, eval_repeats: 4}
+variants: [attn64]
+seeds: [0]

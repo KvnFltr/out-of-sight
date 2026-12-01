@@ -1,4 +1,4 @@
-"""Training pipelines: tokenizer (+ probe + latent cache), world models and in-context policies."""
+"""Training pipelines: tokenizer (+ probe + latent lookup table), world models and in-context policies."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import torch
 import torch.nn.functional as F
 
 from ..config import ExperimentCfg, to_dict
+from ..data.latents import build_latent_table, frame_latents
 from ..data.store import EpisodeStore
 from ..models.memory import parse_variant
 from ..models.nets import (
@@ -23,8 +24,6 @@ from ..models.nets import (
     revealed_cells,
 )
 from .common import Paths, fit, get_accelerator, load_ckpt, save_ckpt, seed_everything
-
-LATENT_SPLITS = ("train", "val", "test_gaps", "test_density")
 
 
 def model_kwargs(cfg: ExperimentCfg) -> dict[str, Any]:
@@ -44,7 +43,7 @@ def model_kwargs(cfg: ExperimentCfg) -> dict[str, Any]:
 
 
 def train_tokenizer(cfg: ExperimentCfg, paths: Paths, seed: int = 0) -> None:
-    """Train the frozen frame tokenizer and the frozen probe, then cache latents of every split."""
+    """Train the frozen frame tokenizer and the frozen probe, then build the latent lookup table."""
     tc, acc = cfg.tokenizer, get_accelerator()
     seed_everything(seed)
     store = EpisodeStore(paths.data / "train.npz")
@@ -107,7 +106,7 @@ def train_tokenizer(cfg: ExperimentCfg, paths: Paths, seed: int = 0) -> None:
     save_ckpt(paths.ckpt / "tokenizer.pt", ae, meta)
     save_ckpt(paths.ckpt / "probe.pt", probe, {"channels": tc.channels})
     if acc.is_main_process:
-        encode_splits(cfg, paths, ae.to(dev).eval())
+        save_latent_table(paths, ae.to(dev).eval(), cfg.data.world_size)
 
 
 def load_tokenizer(paths: Paths, device: torch.device | str) -> tuple[ConvAutoencoder, CellProbe, dict[str, Any]]:
@@ -121,33 +120,32 @@ def load_tokenizer(paths: Paths, device: torch.device | str) -> tuple[ConvAutoen
 
 
 @torch.no_grad()
-def encode_splits(cfg: ExperimentCfg, paths: Paths, ae: ConvAutoencoder) -> None:
+def save_latent_table(paths: Paths, ae: ConvAutoencoder, world_size: int) -> None:
     dev = next(ae.parameters()).device
-    paths.cache.mkdir(parents=True, exist_ok=True)
-    for split in LATENT_SPLITS:
-        store = EpisodeStore(paths.data / f"{split}.npz")
-        out = np.lib.format.open_memmap(
-            paths.cache / f"latents_{split}.npy",
-            mode="w+",
-            dtype=np.float16,
-            shape=(len(store), store.max_len, cfg.tokenizer.channels, 8, 8),
-        )
-        labels = np.zeros((len(store), store.max_len, 8, 8), dtype=np.int8)
-        for i in range(len(store)):
-            out[i] = ae.encode(frames_to_tensor(store.frames(i), dev)).half().cpu().numpy()
-            labels[i] = store.labels(i)
-        out.flush()
-        del out
-        np.save(paths.cache / f"labels_{split}.npy", labels)
-        print(f"[tokenizer] cached latents for {split} ({len(store)} episodes)", flush=True)
+
+    def encode(patches: np.ndarray) -> np.ndarray:
+        return ae.encode(frames_to_tensor(patches, dev)).flatten(1).float().cpu().numpy()
+
+    np.save(paths.ckpt / "latent_table.npy", build_latent_table(encode, world_size))
+    print("[tokenizer] saved the per-cell latent lookup table", flush=True)
 
 
-def load_latents(paths: Paths, split: str, meta: dict[str, Any]) -> np.ndarray:
-    """Normalised float32 latents (N, L, C, 8, 8)."""
-    z = np.load(paths.cache / f"latents_{split}.npy").astype(np.float32)
-    mean = np.asarray(meta["mean"], np.float32)[None, None, :, None, None]
-    std = np.asarray(meta["std"], np.float32)[None, None, :, None, None]
-    return (z - mean) / std
+class LatentSource:
+    """Normalised latents of stored episodes, computed on the fly from the lookup table."""
+
+    def __init__(self, paths: Paths, meta: dict[str, Any]):
+        self.table = np.load(paths.ckpt / "latent_table.npy")
+        self.mean = np.asarray(meta["mean"], np.float32)[None, :, None, None]
+        self.std = np.asarray(meta["std"], np.float32)[None, :, None, None]
+
+    def batch(self, store: EpisodeStore, idx: np.ndarray, length: int) -> np.ndarray:
+        """float32 (B, length, C, 8, 8); frames past an episode's end repeat its last frame."""
+        return np.stack([(store.latents(int(i), self.table, length) - self.mean) / self.std for i in idx])
+
+    def batch_with_objects(self, store: EpisodeStore, idx: np.ndarray, length: int) -> tuple[np.ndarray, np.ndarray]:
+        out = [frame_latents(store.world(int(i)), store.positions[int(i), :length], self.table, True) for i in idx]
+        lat = np.stack([(z - self.mean) / self.std for z, _ in out]).astype(np.float32)
+        return lat, np.stack([o for _, o in out])
 
 
 # ----------------------------------------------------------------------------- world model
@@ -163,16 +161,17 @@ def train_world(cfg: ExperimentCfg, paths: Paths, variant: str, seed: int, job_i
     wc, acc = cfg.world, get_accelerator()
     seed_everything(seed)
     tok_meta = torch.load(paths.ckpt / "tokenizer.pt", map_location="cpu", weights_only=False)["meta"]
-    lat = load_latents(paths, "train", tok_meta)
-    actions = EpisodeStore(paths.data / "train.npz").actions
-    has_obj = np.load(paths.cache / "labels_train.npy") > 0  # training-loss weighting only
-    n = min(wc.n_train_episodes or len(lat), len(lat))
+    store = EpisodeStore(paths.data / "train.npz")
+    source = LatentSource(paths, tok_meta)
+    n = min(wc.n_train_episodes or len(store), len(store))
+    L = store.max_len
     model = build_world_model(cfg, variant)
     rng = np.random.default_rng([200, seed, acc.process_index])
 
     def batch_fn(_: int) -> list[torch.Tensor]:
         idx = rng.integers(n, size=wc.batch)
-        return [torch.from_numpy(lat[idx]), torch.from_numpy(actions[idx]), torch.from_numpy(has_obj[idx])]
+        lat, has_obj = source.batch_with_objects(store, idx, L)  # object mask: training-loss weighting only
+        return [torch.from_numpy(lat), torch.from_numpy(store.actions[idx]), torch.from_numpy(has_obj)]
 
     def loss_fn(m: torch.nn.Module, b: list[torch.Tensor]) -> torch.Tensor:
         z, a, obj = b

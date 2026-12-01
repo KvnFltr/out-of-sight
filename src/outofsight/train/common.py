@@ -7,6 +7,7 @@ import math
 import random
 import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -87,10 +88,15 @@ def fit(
     model.train()
     log_f = open(log_path, "w", encoding="utf-8") if (log_path and acc.is_main_process) else None
     t0, running, n_run, last = time.time(), 0.0, 0, float("nan")
+    pool = ThreadPoolExecutor(max_workers=1)  # build batch step+1 on the CPU while the GPU trains on step
+    pending = pool.submit(batch_fn, 0)
     for step in range(steps):
         for g in opt.param_groups:
             g["lr"] = lr_at(step, steps, warmup, lr)
-        batch = [b.to(acc.device, non_blocking=True) for b in batch_fn(step)]
+        cpu_batch = pending.result()
+        if step + 1 < steps:
+            pending = pool.submit(batch_fn, step + 1)
+        batch = [b.to(acc.device, non_blocking=True) for b in cpu_batch]
         with acc.autocast():
             loss = loss_fn(model, batch)
         acc.backward(loss)
@@ -107,6 +113,7 @@ def fit(
             if acc.is_main_process and ((step + 1) % (log_every * 10) == 0 or step == steps - 1):
                 print(f"[{tag}] step {step + 1}/{steps} loss {last:.4f} ({rec['elapsed_s']:.0f}s)", flush=True)
             running, n_run = 0.0, 0
+    pool.shutdown()
     if log_f:
         log_f.close()
     elapsed = time.time() - t0

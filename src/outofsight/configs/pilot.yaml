@@ -1,10 +1,10 @@
 # CPU pilot (M1/M2): small worlds and models; checks that the pipeline produces a real signal.
 name: pilot
-data: {world_size: 24, density: 0.08, episode_len: 64, n_train: 600, n_val: 32, p_scripted: 0.3, p_chained: 0.5}
+data: {world_size: 24, density: 0.08, episode_len: 64, n_train: 20000, n_val: 32, p_scripted: 0.3, p_chained: 0.5}
 eval: {gaps: [4, 8, 16, 32, 48, 96], n_episodes: 64, densities: [0.04, 0.08, 0.16], density_gap: 32, gif_gap: 32, batch: 32}
 tokenizer: {channels: 4, width: 32, steps: 1500, batch: 64, lr: 1.0e-3, probe_steps: 1000}
 model: {d_model: 256, n_layers: 2, n_heads: 4, local_window: 16, mem_tokens: 8, topk: 8, head_width: 32}
-world: {steps: 3000, batch: 16, lr: 1.0e-3, warmup: 100}
+world: {steps: 3000, batch: 16, lr: 1.0e-3, warmup: 100, object_weight: 10.0}
 policy: {steps: 1500, batch: 16, lr: 1.0e-3, warmup: 100}
 darkroom: {size: 9, horizon: 20, n_episodes: 8, hist_per_goal: 16, n_test_goals: 16, eval_repeats: 4}
 cost: {lengths: [64, 128, 256, 512, 1024], batch: 2, iters: 2}

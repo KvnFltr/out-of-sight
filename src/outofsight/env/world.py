@@ -65,6 +65,20 @@ def floor_colors(size: int) -> np.ndarray:
     return out
 
 
+_FLOORS: dict[int, np.ndarray] = {}
+
+
+def padded_floor(size: int) -> np.ndarray:
+    """Floor colours padded with black void, shared (read-only) by all worlds of one size."""
+    if size not in _FLOORS:
+        pad = VIEW_CELLS
+        floor = np.zeros((size + 2 * pad, size + 2 * pad, 3), dtype=np.float32)
+        floor[pad : pad + size, pad : pad + size] = floor_colors(size)
+        floor.flags.writeable = False
+        _FLOORS[size] = floor
+    return _FLOORS[size]
+
+
 def identity_of(shape: int, color: int) -> int:
     return shape * N_COLORS + color
 
@@ -85,9 +99,7 @@ class World:
         ids[pad : pad + s, pad : pad + s] = EMPTY
         if len(self.objects):
             ids[self.objects[:, 1] + pad, self.objects[:, 0] + pad] = self.objects[:, 2]
-        floor = np.zeros((s + 2 * pad, s + 2 * pad, 3), dtype=np.float32)
-        floor[pad : pad + s, pad : pad + s] = floor_colors(s)
-        self._ids, self._floor = ids, floor
+        self._ids, self._floor = ids, padded_floor(s)
 
     def object_at(self, x: int, y: int) -> int:
         return int(self._ids[y + VIEW_CELLS, x + VIEW_CELLS])

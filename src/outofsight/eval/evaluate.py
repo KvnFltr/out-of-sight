@@ -22,7 +22,7 @@ from ..env.darkroom import explorer_history, goal_split, optimal_return
 from ..env.world import ACTION_DELTAS, AGENT_CELL, CELL_PX
 from ..models.nets import ICLPolicy, WorldModel, count_params, frames_to_tensor, policy_inputs, tensor_to_frames
 from ..train.common import Paths, write_json
-from ..train.pipelines import build_world_model, load_latents, load_tokenizer
+from ..train.pipelines import LatentSource, build_world_model, load_tokenizer
 
 SUITES = (("gaps", "test_gaps"), ("density", "test_density"))
 
@@ -35,7 +35,7 @@ def eval_world(cfg: ExperimentCfg, paths: Paths, model: WorldModel, job_id: str,
     std = torch.tensor(meta["std"], device=device)[None, :, None, None]
     out: dict[str, Any] = {"job": job_id, "variant": model.mem.name, "n_params": count_params(model)}
     for suite, split in SUITES:
-        store, lat = EpisodeStore(paths.data / f"{split}.npz"), load_latents(paths, split, meta)
+        store, lat = EpisodeStore(paths.data / f"{split}.npz"), LatentSource(paths, meta)
         tr_all, target_all = store.meta("t_reappear"), store.meta("target")
         cols: dict[str, list] = {
             k: [] for k in ("idx", "correct", "oracle_correct", "cell_mse", "oracle_cell_mse", "frame_mse")
@@ -44,7 +44,7 @@ def eval_world(cfg: ExperimentCfg, paths: Paths, model: WorldModel, job_id: str,
         for s in range(0, len(order), cfg.eval.batch):
             idx = order[s : s + cfg.eval.batch]
             L = int(store.lengths[idx].max())
-            z = torch.from_numpy(lat[idx, :L]).to(device)
+            z = torch.from_numpy(lat.batch(store, idx, L)).to(device)
             a = torch.from_numpy(store.actions[idx, :L]).to(device)
             ar = torch.arange(len(idx), device=device)
             tr = torch.as_tensor(tr_all[idx], device=device)
@@ -57,7 +57,7 @@ def eval_world(cfg: ExperimentCfg, paths: Paths, model: WorldModel, job_id: str,
             cols["correct"] += (probe(pred).argmax(1)[ar, cy, cx] == want).tolist()
             cols["oracle_correct"] += (probe(true).argmax(1)[ar, cy, cx] == want).tolist()
             gt = frames_to_tensor(
-                np.stack([store.worlds[i].render(store.positions[i, tr_all[i]])[0] for i in idx]), device
+                np.stack([store.world(i).render(store.positions[i, tr_all[i]])[0] for i in idx]), device
             )
             img_p, img_o = ae.decode(pred).clamp(0, 1), ae.decode(true).clamp(0, 1)
             for b in range(len(idx)):
@@ -87,7 +87,7 @@ def _save_gif_frames(
     model: WorldModel,
     ae: torch.nn.Module,
     store: EpisodeStore,
-    lat: np.ndarray,
+    lat: LatentSource,
     mean: torch.Tensor,
     std: torch.Tensor,
     job_id: str,
@@ -99,7 +99,7 @@ def _save_gif_frames(
         return
     i = int(hits[0])
     L, t_l, t_r = int(store.lengths[i]), int(store.meta("t_leave")[i]), int(store.meta("t_reappear")[i])
-    z = torch.from_numpy(lat[i : i + 1, :L]).to(device)
+    z = torch.from_numpy(lat.batch(store, np.array([i]), L)).to(device)
     a = torch.from_numpy(store.actions[i : i + 1, :L]).to(device)
     pred = model(z, a)[0] * std + mean  # pred[t] is the model's guess of frame t + 1
     ts = list(range(max(t_l - 3, 1), t_l + 3)) + list(range(max(t_r - 3, t_l + 3), min(t_r + 4, L)))

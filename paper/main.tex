@@ -1,0 +1,325 @@
+\documentclass{article}
+% Official NeurIPS style if present (download neurips_2025.sty into paper/); plain fallback otherwise.
+\IfFileExists{neurips_2025.sty}{\usepackage[preprint]{neurips_2025}}{\usepackage[margin=1in]{geometry}\usepackage[numbers]{natbib}}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{booktabs}
+\usepackage{amsmath,amsfonts}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage[expansion=false]{microtype}
+
+% Every number below comes from results/<config>/macros.tex, written by `oos figures`.
+% A missing number prints as ?? -- it is never typed by hand.
+\IfFileExists{../results/main/macros.tex}{\input{../results/main/macros.tex}}{}
+\IfFileExists{../results/pilot_cpu/macros.tex}{\input{../results/pilot_cpu/macros.tex}}{}
+\IfFileExists{../results/fast/macros.tex}{\input{../results/fast/macros.tex}}{}
+\newcommand{\res}[1]{\ifcsname #1\endcsname\csname #1\endcsname\else\textbf{??}\fi}
+\newcommand{\pct}[1]{\ifcsname #1\endcsname\the\numexpr\dimexpr\csname #1\endcsname pt*100\relax/65536\relax\%\else\textbf{??}\fi}
+\newcommand{\fig}[2]{\IfFileExists{#1}{\includegraphics[width=#2]{#1}}{\fbox{\parbox{#2}{\centering\vspace{2em}pending: \texttt{\detokenize{#1}}\vspace{2em}}}}}
+
+\title{Out of Sight: A Controlled Study of Memory for Object Permanence\\and In-Context Learning in Small World Models and Policies}
+\author{K\'evin Feltrin}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+When an object leaves the field of view and comes back, a video world model must remember
+what was there. We introduce \emph{Out of Sight}, a small, fully controlled benchmark that
+isolates this ability. An agent in a procedural 2D world looks away from an object for exactly
+$k$ frames, then returns to the viewpoint from which it last saw it. A frozen per-cell probe
+checks whether the model's predicted frame shows the right object in the right place. We use it
+to compare five memory mechanisms under a matched parameter budget: sliding-window attention,
+recurrent memory tokens, top-$k$ retrieval, a diagonal gated state-space recurrence, and a
+hybrid of local attention and the recurrence. The comparison covers object permanence in
+action-conditioned world models and in-context reinforcement learning in policies trained by
+Algorithm Distillation. Along the way we find a pitfall that silently invalidates memory
+evaluations: trained on a few hundred worlds, a world model ``recalls'' hidden objects in
+\pct{oosFastMemPoolSixZeroZeroTrainRecall} of training episodes and
+\pct{oosFastMemPoolSixZeroZeroTestRecall} of held-out ones, because it memorises the worlds in
+its weights.
+All analyses were pre-registered before the main runs. Code, data generator, checkpoints and a
+one-command reproduction on free GPUs are released.
+\end{abstract}
+
+\section{Introduction}
+Large video world models can now render interactive environments frame by frame
+\citep{bruce2024genie,valevski2024gamengen,alonso2024diamond}, but they famously forget. Turn the camera
+away and back, and the room has changed. Recent work attacks this with explicit memory: state-space
+backbones with local attention \citep{po2025longcontext} or retrieval of past frames
+\citep{xiao2025worldmem}. These systems are large, trained on rich 3D data, and evaluated end
+to end, which makes it hard to say \emph{which memory mechanism} helps, \emph{for how long},
+and \emph{at what cost}.
+
+We take the opposite approach: a deliberately small, controlled setting in which the only
+thing that varies is the memory mechanism, and the only thing measured is whether information
+that left the view comes back correctly. Developmental psychology calls this ability
+\emph{object permanence} \citep{piaget1954construction,baillargeon1985object}. We ask three
+questions.
+\textbf{RQ1:} which memory mechanism lets a small action-conditioned world model bring a hidden
+object back correctly, and how does this depend on the gap $k$ and on compute?
+\textbf{RQ2:} which mechanism lets a policy improve on a new task from its own earlier episodes,
+with no weight updates (in-context reinforcement learning)?
+\textbf{RQ3:} what do accuracy, memory and speed look like as the context grows?
+
+\paragraph{Contributions.}
+(1) \emph{OutOfSight-2D}, a procedural gymnasium environment with exact control of the
+out-of-view gap and of distractors, plus a frozen probe that scores identity and position of the
+returning object, and an oracle that bounds what the tokenizer allows (\S\ref{sec:benchmark}).
+(2) A matched-budget comparison of five memory mechanisms in world models and in Algorithm
+Distillation policies, with pre-registered comparisons, three seeds and hierarchical bootstrap
+confidence intervals (\S\ref{sec:models}--\S\ref{sec:results}).
+(3) Two design lessons from the pilot that apply to any memory evaluation: models memorise small
+sets of training worlds, so recall on held-out worlds is the only valid measure; and a
+cell-aligned tokenizer makes procedural data at scale essentially free (\S\ref{sec:pitfalls}).
+(4) An open-source package, a one-command reproduction on free Kaggle GPUs, and a 50-line recipe
+for adding a new memory mechanism.
+
+\section{Related work}
+\paragraph{Memory in video world models.}
+World models learn environment dynamics to support planning and imagination
+\citep{ha2018world,hafner2023dreamerv3,micheli2023iris}. Interactive generative models extend
+them to rich visual worlds \citep{bruce2024genie,valevski2024gamengen,alonso2024diamond}, but
+their context is short. \citet{po2025longcontext} pair a block-wise state-space scan with dense
+local attention to keep long-range memory on Memory Maze and Minecraft. WorldMem
+\citep{xiao2025worldmem} stores past frames with their poses and retrieves them into a diffusion
+transformer. We isolate the same ingredients (recurrent state, local attention, retrieval) at a
+scale where they can be compared one at a time.
+
+\paragraph{State-space models versus attention.}
+Structured and diagonal state-space models \citep{gu2022s4,gupta2022dss,orvieto2023lru}, selective
+SSMs \citep{gu2023mamba}, gated linear recurrences \citep{qin2023hgrn,feng2024rnns} and linear
+attention \citep{katharopoulos2020transformers} process sequences with a fixed-size state and
+linear cost. Hybrids mix them with local attention \citep{de2024griffin,lieber2024jamba}.
+Fixed-size states are provably and empirically weaker than attention at copying and associative
+recall \citep{jelassi2024repeat,arora2023zoology}. Our object-permanence task is a visual,
+action-conditioned instance of recall, which lets us check whether that gap appears in world
+models.
+
+\paragraph{Memory mechanisms for transformers.}
+Beyond a fixed window \citep{beltagy2020longformer}, transformers extend memory with recurrence
+over segments \citep{dai2019transformerxl,rae2020compressive,hutchins2022blockrecurrent}, recurrent
+memory tokens \citep{bulatov2022rmt} and nearest-neighbour retrieval over past keys
+\citep{wu2022memorizing}. Recall by matching the present to the past resembles induction heads
+\citep{olsson2022induction}.
+
+\paragraph{Memory benchmarks.}
+Long Range Arena \citep{tay2021lra} probes long-sequence modelling. In reinforcement learning,
+memory is tested by bsuite \citep{osband2020bsuite}, the Memory Task Suite
+\citep{fortunato2019generalization}, POPGym \citep{morad2023popgym}, Memory Maze
+\citep{pasukonis2023memorymaze}, and by decoupling memory from credit assignment
+\citep{ni2023transformers}. Vision benchmarks study object permanence through occlusion and
+intuitive physics \citep{riochet2018intphys,piloto2022intuitive,shamsian2020permanence,tokmakov2021permanence}.
+Out of Sight differs in controlling the exact out-of-view gap and in scoring the \emph{generated}
+frame of an action-conditioned world model.
+
+\paragraph{In-context reinforcement learning.}
+Meta-RL agents learn to learn within their context \citep{duan2016rl2,wang2016learning,kirsch2022general}.
+Algorithm Distillation (AD) trains a causal transformer on the learning histories of an RL algorithm
+so that it improves in context on new tasks \citep{laskin2023ad}. Decision-Pretrained Transformers
+distil optimal actions instead \citep{lee2023dpt}. We use AD with the same memory backbones as our
+world models.
+
+\section{The Out of Sight benchmark}\label{sec:benchmark}
+\paragraph{OutOfSight-2D.}
+The world is an $S{\times}S$ grid ($S{=}32$) of static objects, each one of 24 identities (4
+shapes $\times$ 6 colours), at a density of 8\%. The agent sees an egocentric $8{\times}8$-cell
+window rendered at $64{\times}64$ RGB and moves one cell per step (5 actions). The floor colour is a
+smooth function of world position, so \emph{where am I} is always observable. Only \emph{what was
+here} has to be remembered, which keeps path integration out of the test.
+
+\paragraph{Revisit episodes.}
+A target object is in view for 4 frames. The agent then leaves in a straight line and wanders for
+exactly $k$ frames with the target out of view. The wander is a momentum random walk constrained
+by a breadth-first distance field, so it can always get back in time. Finally the agent comes back
+through the cell it left by, which it never visits in between, and steps onto the last position that
+saw the target. The world is static, so the reappearance frame equals a frame seen $k{+}1$ steps
+earlier. Recognising the place is enough to recall what was next to it. Every move is effective
+(never blocked by a wall), so actions fully determine the view shift. While the target is out of
+view, the agent sees other objects: these are the distractors, and their density is a controlled
+variable.
+
+\paragraph{Splits and leakage.}
+Every episode is generated from the seed (split, index). Training, validation, the gap suite
+($k\in\{8,\dots,512\}$, 128 episodes per gap) and the density suite use disjoint seed streams, so
+no test world is ever trained on. Training draws from a pool of 50{,}000 procedural worlds, each
+seen about four times (\S\ref{sec:pitfalls} explains why this matters).
+
+\paragraph{Metric.}
+The world model receives the true frames up to $t_r{-}1$ and the actions (teacher forcing), then
+predicts frame $t_r$. A frozen probe classifies each cell of the predicted latent into ``empty'' or
+one of the 24 identities. The probe is trained only on latents of real frames. A prediction is
+\emph{correct} if the probe reads the target's identity at the target's cell: identity and
+position are checked together. The \emph{oracle} applies the same probe to the true frame
+(100\% in all our runs). We also report pixel error on the target cell, and interference: accuracy
+at fixed $k$ as distractor density varies.
+
+\paragraph{Dark-Room for in-context learning.}
+In a $9{\times}9$ room the agent observes only its own cell; a hidden goal gives reward 1 per step
+spent on it; episodes last 20 steps \citep{laskin2023ad}. Of the 80 possible goals, 64 are used for
+training and 16 are held out. The source algorithm is a sample-efficient \emph{explorer}: it sweeps
+unvisited cells until it finds the goal, then exploits it with noise that decays across episodes.
+Policies are trained on its learning histories and then evaluated on held-out goals for 16
+consecutive episodes in one context, with no weight updates.
+
+\section{Models}\label{sec:models}
+\paragraph{Tokenizer and probe.}
+A cell-aligned patch autoencoder (a stride-8 convolution followed by $1{\times}1$ convolutions) maps
+each $8{\times}8$-pixel cell to a 4-dimensional latent and back. It is trained once and frozen. Because
+every cell is encoded independently and a cell's pixels depend only on its floor colour and content,
+the latent of any frame is an exact table lookup. This lets training generate worlds on the fly at no
+encoding cost.
+
+\paragraph{World model.}
+Each frame is one token: a linear embedding of frames $t$ and $t{-}1$ (stacked, as in
+\citealp{mnih2015human}) plus an action embedding. The memory backbone is the only path for
+information older than one frame. A small action-conditioned (FiLM) convolutional head predicts
+the next latent from the current frame and a spatial read-out of the backbone state. Training uses
+MSE, with newly revealed cells, and especially revealed cells holding an object, up-weighted.
+
+\paragraph{Memory backbones.}
+All backbones are pre-norm residual stacks with an FFN per layer and a time-mixing layer of about
+$4d^2$ parameters, with $d{=}256$ and 6 layers (about 5M parameters):
+\emph{attention-$W$}, causal sliding-window attention with RoPE \citep{su2021roformer}, with
+$W\in\{1,16,64,256\}$ (``attention-1'' sees one token and is the no-memory control);
+\emph{memory tokens}, 16-frame chunks with 8 read/write tokens carried across chunks
+\citep{bulatov2022rmt};
+\emph{retrieval}, 16-frame local attention, plus exact top-8 retrieval over all earlier frames in
+every other layer, using content-only scores \citep{wu2022memorizing};
+\emph{SSM}, a diagonal, input-gated linear recurrence $h_t=(1-z_t)\,h_{t-1}+z_t\,g(v_t)$ computed
+with a log-space parallel scan \citep{feng2024rnns};
+\emph{hybrid}, which alternates the SSM with 16-frame local attention \citep{de2024griffin,po2025longcontext}.
+
+\paragraph{Policy.}
+Each step is one token: embeddings of the cell, its $(x,y)$ coordinates, the previous action, the
+previous reward and the step within the episode. The token goes through the same backbones, and
+the policy is trained with cross-entropy on the explorer's actions (Algorithm Distillation).
+
+\section{Two pitfalls found by the pilot}\label{sec:pitfalls}
+We ran a CPU pilot before the main experiments. It used 1 seed, 2-layer models and 64-frame
+training episodes. Two of its findings changed the design, and both apply to other memory
+benchmarks.
+
+\paragraph{Models memorise small sets of worlds.}
+We trained the same attention world model on 600 worlds (each seen about
+\res{oosFastMemPoolSixZeroZeroEpochs} times) and on 20{,}000 worlds (about
+\res{oosFastMemPoolTwoZeroZeroZeroZeroEpochs} times each). On revisits with $k\le32$, the small-pool
+model recalled the hidden object in \pct{oosFastMemPoolSixZeroZeroTrainRecall} of \emph{training}
+episodes but \pct{oosFastMemPoolSixZeroZeroTestRecall} of \emph{held-out} ones. The large-pool
+model scored \pct{oosFastMemPoolTwoZeroZeroZeroZeroTrainRecall} and
+\pct{oosFastMemPoolTwoZeroZeroZeroZeroTestRecall}. The small-pool model had stored the worlds in
+its weights instead of using its context. Measuring recall on training worlds, or on test worlds
+that share layouts with them, would report strong memory for a model that does not use its
+context at all. A large procedural pool removes the effect, and the cell-aligned tokenizer is
+what makes that pool affordable (reproduce with \texttt{oos --config fast diagnose}).
+
+\paragraph{The task must be learnable before it can discriminate.}
+In early versions of the benchmark, every mechanism stayed at zero, full attention included.
+This did not mean that none of them had memory. Three causes had nothing to do with memory.
+First, a frame token that compressed the whole frame linearly lost most object information.
+Second, recall from a \emph{new} viewpoint required path integration, which these small models did
+not learn. Third, the training signal for returning objects was too sparse. A control model that
+received the answer through the same decoder recalled almost perfectly, which placed the
+bottleneck in learning the retrieval. A lossless frame token, frame stacking, returning through
+the exit cell, and a loss focused on returning objects made recall learnable. We report this so
+that null results on related benchmarks can be read correctly.
+
+\paragraph{Pilot result.}
+In the pilot, recall followed each mechanism's reach. Attention-16 recalled
+\pct{oosPilotAccAttnOneSixKEight} of objects at $k{=}8$ and
+\pct{oosPilotAccAttnOneSixKThreeTwo} at $k{=}32$.
+Attention-64 recalled \pct{oosPilotAccAttnSixFourKThreeTwo} at $k{=}32$ and
+\pct{oosPilotAccAttnSixFourKNineSix} at $k{=}96$, beyond its window.
+Retrieval was the only mechanism above zero at $k{=}96$ (\pct{oosPilotAccRetrievalKNineSix}),
+past the training length. The 2-layer SSM was weak even at $k{=}4$
+(\pct{oosPilotAccSsmKFour}), which is consistent with the recall gap of fixed-size states
+\citep{jelassi2024repeat,arora2023zoology}. The no-memory control stayed at
+\pct{oosPilotAccAttnOneKEight} (Appendix~\ref{app:pilot}).
+
+\section{Experimental protocol and pre-registration}\label{sec:protocol}
+The comparisons, metrics and decision rule were committed and tagged (\texttt{v0.2.1-prereg})
+before any main run. We train 8 world-model variants and the same 8 policy variants, 3 seeds each,
+for 6000 and 3000 steps respectively. Ablations use one seed each: model size (3 or 6 layers at
+$d{=}256$, 8 layers at $d{=}384$) and data size (5k against 50k training worlds), for attention-256,
+SSM and hybrid. Confidence intervals are 95\% hierarchical bootstraps: training seeds are
+resampled, then evaluation episodes \citep{efron1993bootstrap}. Variant comparisons pair episodes,
+because every variant sees the same test episodes. We report every pre-registered comparison and
+apply no multiple-comparison correction. All runs use two free NVIDIA T4 GPUs on Kaggle, one job
+queue per GPU.
+
+\section{Results}\label{sec:results}
+% Filled from results/main once the pre-registered runs finish. Numbers are \res{} macros only.
+\begin{figure}[t]
+\centering
+\fig{../results/main/figures/permanence_vs_gap.pdf}{0.8\linewidth}
+\caption{Reappearance accuracy against the number of frames the object was out of view (main runs,
+3 seeds, 95\% CIs). The dotted vertical line marks the training episode length.}
+\label{fig:permanence}
+\end{figure}
+
+\paragraph{RQ1: object permanence.}
+\emph{Pending the pre-registered main runs.}
+\paragraph{RQ2: in-context learning.}
+\emph{Pending the pre-registered main runs.}
+\paragraph{RQ3: cost.}
+\emph{Pending the pre-registered main runs.}
+
+\section{Limitations}
+The worlds are 2D and static, and position is observable. This isolates memory, but it leaves
+out 3D perception, moving objects and recall from new viewpoints, which our pilot found to be beyond
+these models. Models are small (2 to 15M parameters) and trained briefly, so conclusions concern
+mechanisms at this scale. Retrieval uses exact top-$k$ over all past frames, so its compute is
+quadratic. An approximate index would change its cost, not its accuracy. The in-context learning
+source is a hand-designed explorer rather than an RL learner, which keeps histories short enough
+for free GPUs. Finally, three seeds bound the precision of between-variant differences; the
+reported intervals reflect this.
+
+\section*{Acknowledgments and use of AI tools}
+The code, experiments and a first draft of this paper were produced with substantial assistance
+from an AI coding agent (Claude, Anthropic), working under the author's direction. The author
+reviewed the design, analyses and text and takes full responsibility for the content. All numbers
+are produced by the released code; none were written by hand.
+
+\bibliographystyle{plainnat}
+\bibliography{refs}
+
+\appendix
+\section{CPU pilot}\label{app:pilot}
+\begin{figure}[h]
+\centering
+\fig{../results/pilot_cpu/figures/permanence_vs_gap.pdf}{0.8\linewidth}
+\caption{CPU pilot: reappearance accuracy against gap $k$ (1 seed, $d{=}256$, 2 layers, 64-frame
+training episodes, 64 test episodes per gap, 95\% bootstrap CIs over episodes).}
+\end{figure}
+\begin{figure}[h]
+\centering
+\fig{../results/pilot_cpu/figures/incontext_return.pdf}{0.8\linewidth}
+\caption{CPU pilot: return per episode within one context on held-out Dark-Room goals.}
+\end{figure}
+
+\section{Reproducibility checklist (summary)}
+\begin{itemize}
+\item \textbf{Claims.} The abstract and introduction claim a benchmark, a comparison and two design
+lessons. Each is backed by a section and by released code.
+\item \textbf{Limitations.} See the Limitations section.
+\item \textbf{Theory.} No theoretical results.
+\item \textbf{Reproducibility and open access.} All code, configurations, the data generator and the
+evaluation are released under MIT. One command (\texttt{oos kaggle}) reproduces the main runs, and
+\texttt{oos --config pilot all} reproduces the pilot on a CPU.
+\item \textbf{Experimental details.} Hyperparameters are in the packaged YAML configurations and in
+each run's \texttt{done.json}.
+\item \textbf{Error bars.} 95\% hierarchical bootstrap CIs over seeds and episodes. Paired bootstrap
+for comparisons.
+\item \textbf{Compute.} Two NVIDIA T4 GPUs (Kaggle free tier); the pilot ran on a 16-core CPU.
+Wall-clock times are logged per run.
+\item \textbf{Ethics and broader impact.} Synthetic data only; no human subjects. Better
+understanding of memory in world models may improve simulators and agents; we see no specific
+misuse risk at this scale.
+\item \textbf{Licences and new assets.} New environment, code and checkpoints are released (MIT).
+\item \textbf{Use of LLMs.} An AI coding agent assisted with code, experiments and writing (see
+Acknowledgments). It is not a component of the studied methods.
+\end{itemize}
+\end{document}

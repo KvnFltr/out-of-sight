@@ -60,6 +60,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     f = sub.add_parser("figures", help="figures, tables, LaTeX macros and hero GIF from results/")
     f.add_argument("--readme", default=None, help="also refresh the results block of this README")
+    g = sub.add_parser("diagnose", help="reproducible diagnostics reported in the paper")
+    g.add_argument("--what", choices=["memorization"], default="memorization")
+    g.add_argument("--small", type=int, default=600, help="size of the small training pool")
     k = sub.add_parser("kaggle", help="everything on a Kaggle GPU session, one queue per GPU, then zips")
     k.add_argument("--hours", type=float, default=10.5, help="no new job starts after this many hours")
     a = sub.add_parser("all", help="data -> tokenizer -> suite -> reference -> cost -> figures")
@@ -92,6 +95,11 @@ def main(argv: list[str] | None = None) -> None:
     paths = Paths(Path(args.workdir or f"oos_work/{cfg.name}"), Path(args.results or f"results/{cfg.name}"))
     paths.results.mkdir(parents=True, exist_ok=True)
 
+    if args.cmd == "diagnose":
+        from ..diagnostics import memorization
+
+        memorization(cfg, paths, small=args.small)
+        return
     if args.cmd == "kaggle":
         from ..kaggle import run_kaggle
 

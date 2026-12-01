@@ -366,6 +366,10 @@ def write_macros(path: Path, values: dict[str, float | int | str]) -> None:
 
 def make_all(cfg: ExperimentCfg, paths: Paths) -> dict:
     _setup()
+
+    def mname(*parts: object) -> str:  # \oos<Config>...: pilot and main macros can coexist
+        return macro_name(cfg.name, *parts)
+
     figs = paths.results / "figures"
     summary: dict[str, Any] = {"config": cfg.name}
     macros: dict[str, float | int | str] = {}
@@ -382,20 +386,20 @@ def make_all(cfg: ExperimentCfg, paths: Paths) -> dict:
         summary["permanence"] = {v: {str(k): s for k, s in t.items()} for v, t in acc.items()}
         for v, t in acc.items():
             for k, (m, lo, hi) in t.items():
-                macros[macro_name("Acc", v, "K", int(k))] = m
-                macros[macro_name("Acc", v, "K", int(k), "Lo")] = lo
-                macros[macro_name("Acc", v, "K", int(k), "Hi")] = hi
+                macros[mname("Acc", v, "K", int(k))] = m
+                macros[mname("Acc", v, "K", int(k), "Lo")] = lo
+                macros[mname("Acc", v, "K", int(k), "Hi")] = hi
         if any("density" in r for runs in perm.values() for r in runs):
             summary["density"] = {v: {str(k): s for k, s in t.items()} for v, t in fig_density(cfg, perm, figs).items()}
         summary["prereg_permanence"] = prereg_permanence(cfg, perm)
         for name, (d, lo, hi) in summary["prereg_permanence"].items():
-            macros[macro_name("Diff", name)] = d
-            macros[macro_name("Diff", name, "Lo")] = lo
-            macros[macro_name("Diff", name, "Hi")] = hi
+            macros[mname("Diff", name)] = d
+            macros[mname("Diff", name, "Lo")] = lo
+            macros[mname("Diff", name, "Hi")] = hi
         n_params = {v: runs[0]["n_params"] for (ab, v), runs in perm.items() if ab == "main"}
         summary["n_params_world"] = n_params
         for v, n in n_params.items():
-            macros[macro_name("Params", v)] = f"{n / 1e6:.1f}M"
+            macros[mname("Params", v)] = f"{n / 1e6:.1f}M"
         write_tables(paths, acc, n_params)
         make_gif(paths, ordered(n_params), figs)
     if any(ab == "main" for ab, _ in ic):
@@ -403,15 +407,15 @@ def make_all(cfg: ExperimentCfg, paths: Paths) -> dict:
         summary["incontext"] = {v: s for v, s in t.items()}
         for v, s in t.items():
             if isinstance(s, list):
-                macros[macro_name("Icl", v, "First")] = s[0][0]
-                macros[macro_name("Icl", v, "Last")] = s[-1][0]
+                macros[mname("Icl", v, "First")] = s[0][0]
+                macros[mname("Icl", v, "Last")] = s[-1][0]
         if ref:
-            macros[macro_name("Icl", "Oracle")] = float(np.mean(ref["oracle"]))
+            macros[mname("Icl", "Oracle")] = float(np.mean(ref["oracle"]))
         summary["prereg_incontext"] = prereg_incontext(ic)
         for name, (d, lo, hi) in summary["prereg_incontext"].items():
-            macros[macro_name("Diff", name)] = d
-            macros[macro_name("Diff", name, "Lo")] = lo
-            macros[macro_name("Diff", name, "Hi")] = hi
+            macros[mname("Diff", name)] = d
+            macros[mname("Diff", name, "Lo")] = lo
+            macros[mname("Diff", name, "Hi")] = hi
     if cfg.ablations and perm:
         summary["ablations"] = fig_ablations(cfg, perm, figs)
     for dev in ("cuda", "cpu"):
@@ -420,6 +424,15 @@ def make_all(cfg: ExperimentCfg, paths: Paths) -> dict:
             cost = json.loads(f.read_text(encoding="utf-8"))
             fig_cost(cost, figs, dev)
             summary[f"cost_{dev}"] = cost
+    mem = paths.results / "diagnostics" / "memorization.json"
+    if mem.exists():
+        d = json.loads(mem.read_text(encoding="utf-8"))
+        summary["memorization"] = d
+        for n, r in d["pools"].items():
+            macros[mname("Mem", "Pool", n, "Epochs")] = r["epochs"]
+            for split in ("train", "test"):
+                macros[mname("Mem", "Pool", n, split, "Recall")] = r[split]["recall"]
+                macros[mname("Mem", "Pool", n, split, "Mse")] = r[split]["latent_mse_at_reappearance"]
     write_macros(paths.results / "macros.tex", macros)
     write_json(paths.results / "summary.json", summary)
     return summary
